@@ -257,3 +257,54 @@ async def test_seed_from_recorder(hass: HomeAssistant) -> None:
     assert hub.seed_error is None
     assert hub.seed_progress == 100.0
     assert hub.engine.stats["readings"] >= 8
+
+
+async def test_panel_and_live_snapshot(hass: HomeAssistant, hass_ws_client) -> None:
+    from homeassistant.components.frontend import DATA_PANELS
+
+    entry = await _setup(hass)
+    hub = entry.runtime_data
+    assert "loadprint" in hass.data[DATA_PANELS]
+
+    t0 = dt_util.utcnow().timestamp()
+    House(
+        circuits=["sensor.11_kitchen_active_power"],
+        mains=None,
+        base={"sensor.11_kitchen_active_power": 4.0},
+        loads=[Load("sensor.11_kitchen_active_power", 57, periodic(17 * 60, 6 * 60))],
+    ).run(hub.engine, t0, 6 * 3600)
+    cand = hub.engine.pending_candidates()[0]
+    await hub.async_name_candidate(cand, "Fridge")
+    House(
+        circuits=["sensor.11_kitchen_active_power"],
+        mains=None,
+        base={"sensor.11_kitchen_active_power": 4.0},
+        loads=[Load("sensor.11_kitchen_active_power", 57, periodic(17 * 60, 6 * 60, phase=17 * 60 - 120))],
+        seed=5,
+    ).run(hub.engine, t0 + 6 * 3600 + 10, 300)
+    hub.engine.ingest(LAYOUT["mains"], t0 + 6 * 3600 + 400, 900.0)
+    hub.engine.flush()
+
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "loadprint/subscribe"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    msg = await client.receive_json()
+    snap = msg["event"]
+    assert snap["mains"] == 900.0
+    names = {b["name"]: b for b in snap["bubbles"]}
+    assert 50 < names["Fridge"]["power"] < 64
+    assert round(sum(b["power"] for b in snap["bubbles"])) == 900
+    assert snap["events"][0]["name"] == "Fridge" and snap["events"][0]["kind"] == "on"
+
+    with patch("custom_components.loadprint.hub.get_instance"):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    assert "loadprint" not in hass.data[DATA_PANELS]
+
+
+async def test_panel_js_is_served(hass: HomeAssistant, hass_client) -> None:
+    await _setup(hass)
+    client = await hass_client()
+    resp = await client.get("/loadprint_static/loadprint-panel.js")
+    assert resp.status == 200
+    assert "customElements.define(\"loadprint-panel\"" in await resp.text()

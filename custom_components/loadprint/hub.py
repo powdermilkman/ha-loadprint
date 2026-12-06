@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import heapq
 import logging
+from collections import deque
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
@@ -39,7 +40,7 @@ from .const import (
     signal_update,
 )
 from .discovery import friendly_name, plug_pf_entity, sibling
-from .engine import Appliance, CircuitConfig, Engine, EngineConfig, PlugConfig
+from .engine import REMAINDER, Appliance, CircuitConfig, Engine, EngineConfig, PlugConfig, RunState
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,6 +100,11 @@ class LoadprintHub:
         self.candidates: dict[str, dict] = {}
         self._buffer: list[tuple[str, float, float | None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
+        # For the live view: recent on/off events and per-minute mains means
+        # (the low end of a day of those is the "always on" baseline).
+        self.events: deque[dict] = deque(maxlen=200)
+        self.minute_means: deque[float] = deque(maxlen=1440)
+        self._minute: tuple[int, float, int] | None = None
         self.engine.listeners.append(self._on_engine_event)
 
     # ------------------------------------------------------------- lifecycle
@@ -106,6 +112,8 @@ class LoadprintHub:
         data = await self.store.async_load() or {}
         self.engine.load(data.get("engine"))
         self.seeded = data.get("seeded", False)
+        self.minute_means.extend(data.get("minute_means", []))
+        self.events.extend(data.get("events", []))
 
     async def async_start(self) -> None:
         watched = sorted(self.engine.watched_entities)
@@ -153,7 +161,14 @@ class LoadprintHub:
             await self.async_save()
 
     async def async_save(self) -> None:
-        await self.store.async_save({"engine": self.engine.to_dict(), "seeded": self.seeded})
+        await self.store.async_save(
+            {
+                "engine": self.engine.to_dict(),
+                "seeded": self.seeded,
+                "minute_means": list(self.minute_means),
+                "events": list(self.events),
+            }
+        )
 
     async def async_reset(self, reseed: bool = True) -> None:
         """Forget everything learned (named appliances included) and start over."""
@@ -177,6 +192,7 @@ class LoadprintHub:
         if self.seeding:
             return
         self.engine.tick(now.timestamp())
+        self._track_mains(now.timestamp())
 
     async def _on_save_timer(self, _now: datetime) -> None:
         if not self.seeding:
@@ -255,6 +271,14 @@ class LoadprintHub:
         if kind == "run":
             ev = payload["event"]
             if ev.kind in ("started", "finished"):
+                self._log_event(
+                    payload["name"],
+                    ev.kind,
+                    ev.t,
+                    circuit=ev.channel,
+                    duration_s=ev.duration_s if ev.kind == "finished" else None,
+                    energy_wh=ev.energy_wh if ev.kind == "finished" else None,
+                )
                 self.hass.bus.async_fire(
                     EVENT_STARTED if ev.kind == "started" else EVENT_FINISHED,
                     {
@@ -267,6 +291,14 @@ class LoadprintHub:
                 )
             async_dispatcher_send(self.hass, f"{signal_update(entry_id)}_run_{ev.channel}", ev)
         elif kind == "appliance":
+            app = payload["appliance"]
+            if payload["on"]:
+                self._log_event(app.name, "on", payload["t"], appliance=app.id, power=payload["power"])
+            else:
+                dur = None
+                if app.last_on is not None:
+                    dur = payload["t"] - app.last_on
+                self._log_event(app.name, "off", payload["t"], appliance=app.id, duration_s=dur)
             async_dispatcher_send(self.hass, f"{signal_update(entry_id)}_app_{payload['appliance'].id}")
         elif kind == "plug_mismatch":
             ir.async_create_issue(
@@ -281,6 +313,86 @@ class LoadprintHub:
                     "plugs": ", ".join(payload["plugs"]),
                 },
             )
+
+    # ------------------------------------------------------------ live view
+    def _log_event(self, name: str, kind: str, t: float, **extra: Any) -> None:
+        if self.events:
+            last = self.events[-1]
+            if last["name"] == name and last["kind"] == kind and abs(last["t"] - t) < 5:
+                return
+        self.events.append(
+            {"t": round(t, 1), "name": name, "kind": kind}
+            | {k: (round(v, 1) if isinstance(v, float) else v) for k, v in extra.items() if v is not None}
+        )
+
+    def _track_mains(self, now: float) -> None:
+        mains = self.engine.config.mains
+        value = self.engine.latest.get(mains) if mains else None
+        if value is None:
+            return
+        minute = int(now // 60)
+        if self._minute is None or self._minute[0] != minute:
+            if self._minute is not None and self._minute[2]:
+                self.minute_means.append(round(self._minute[1] / self._minute[2], 1))
+            self._minute = (minute, 0.0, 0)
+        m, total, n = self._minute
+        self._minute = (m, total + value, n + 1)
+
+    @property
+    def always_on(self) -> float | None:
+        """The house's floor: the 2nd percentile of a day of minute averages."""
+        if len(self.minute_means) < 30:
+            return None
+        vals = sorted(self.minute_means)
+        return vals[int(len(vals) * 0.02)]
+
+    def snapshot(self) -> dict[str, Any]:
+        """Everything the live view shows. The bubbles add up to the mains."""
+        eng = self.engine
+        bubbles: list[dict[str, Any]] = []
+        for app in eng.appliances.values():
+            if app.on and app.power > 0:
+                bubbles.append(
+                    {"id": f"app:{app.id}", "name": app.name, "power": app.power, "kind": "appliance", "since": app.last_on}
+                )
+        for cid, rd in eng.runs.items():
+            if rd.state is RunState.RUNNING:
+                p = eng.latest.get(cid, 0.0)
+                if p > 0:
+                    bubbles.append(
+                        {"id": f"run:{cid}", "name": eng.circuits[cid].name, "power": round(p, 1), "kind": "run", "since": rd.run_start}
+                    )
+        mains = eng.latest.get(eng.config.mains) if eng.config.mains else None
+        known = sum(b["power"] for b in bubbles)
+        always_on = unmonitored = other = None
+        if mains is not None:
+            rest = max(0.0, mains - known)
+            base = self.always_on
+            always_on = min(base, rest) if base is not None else 0.0
+            remaining = rest - always_on
+            unmonitored = min(eng.virtual.get(REMAINDER, 0.0), remaining)
+            other = remaining - unmonitored
+            for key, name, value in (
+                ("always_on", "Always on", always_on),
+                ("other", "Other", other),
+                ("unmonitored", "Unmonitored", unmonitored),
+            ):
+                if value and value >= 1:
+                    bubbles.append({"id": key, "name": name, "power": round(value, 1), "kind": key})
+        return {
+            "t": dt_util.utcnow().timestamp(),
+            "mains": None if mains is None else round(mains, 1),
+            "always_on": None if always_on is None else round(always_on, 1),
+            "bubbles": sorted(bubbles, key=lambda b: -b["power"]),
+            "events": list(self.events)[-60:][::-1],
+            "status": "seeding" if self.seeding else "learning",
+            "seed_progress": self.seed_progress,
+            "candidates": len(self.candidates),
+            "appliances": [
+                {"id": a.id, "name": a.name, "on": a.on, "power": a.power, "energy_kwh": round(a.energy_wh / 1000, 3)}
+                for a in eng.appliances.values()
+            ],
+        }
 
     # ---------------------------------------------------------- candidates
     @callback

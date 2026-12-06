@@ -57,6 +57,22 @@ Then go to **Settings → Devices & services → Add integration → Loadprint**
 2. **Single-appliance circuits** suggests the washer, dryer and so on from
    the circuit names.
 
+## Live view
+
+Loadprint adds a **Loadprint** page to the sidebar. It shows the whole-house
+power and a bubble for everything drawing power right now, sized by watts:
+
+* each named appliance that is on, and each single-appliance circuit that is
+  running;
+* **Always on**: the house's floor, the lowest minute averages over the last
+  day (it needs about 30 minutes of data before it appears);
+* **Other**: power on the circuits that isn't a named appliance yet;
+* **Unmonitored**: power that isn't on any circuit (mains minus circuits).
+
+The bubbles add up to the whole-house reading. Next to them is a timeline of
+recent activity: appliances turning on and off, and runs starting and
+finishing.
+
 ## Naming appliances
 
 New appliances appear in **Settings → System → Repairs** as
