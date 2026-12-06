@@ -18,7 +18,8 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          ignore: brands
+          # description and topics are repo settings; brands is for public listings
+          ignore: brands description topics
 
   tests:
     runs-on: ubuntu-latest
