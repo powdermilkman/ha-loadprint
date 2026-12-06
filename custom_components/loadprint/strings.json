@@ -1,0 +1,152 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Power sources",
+        "description": "Loadprint read your Energy dashboard and found {found} circuits and {plugs} smart plugs. Check the lists, then continue.",
+        "data": {
+          "mains": "Whole-house power",
+          "circuits": "Circuit power sensors",
+          "plugs": "Smart plug power sensors",
+          "no_learn": "Circuits not to learn from",
+          "seed_days": "Days of history to learn from at setup"
+        },
+        "data_description": {
+          "mains": "Used to find the unmonitored part: whole house minus all circuits.",
+          "plugs": "Plugs inside a circuit (set in the Energy dashboard) are subtracted from it before learning, and their loads are learned under the plug's name.",
+          "no_learn": "Circuits whose power changes smoothly instead of in steps, such as a variable-speed heat pump.",
+          "seed_days": "0 skips this and learns only from now on."
+        }
+      },
+      "appliances": {
+        "title": "Single-appliance circuits",
+        "description": "Pick the circuits that feed only one appliance. These get running and finished detection straight away, without learning.",
+        "data": {
+          "washer": "Washer",
+          "dryer": "Dryer",
+          "dishwasher": "Dishwasher",
+          "range": "Range or oven",
+          "ev_charger": "EV charger",
+          "water_heater": "Water heater"
+        }
+      }
+    },
+    "error": {
+      "no_circuits": "Pick at least one circuit."
+    },
+    "abort": {
+      "single_instance_allowed": "Loadprint is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Power sources",
+        "data": {
+          "mains": "Whole-house power",
+          "circuits": "Circuit power sensors",
+          "plugs": "Smart plug power sensors",
+          "no_learn": "Circuits not to learn from",
+          "seed_days": "Days of history to learn from at setup"
+        },
+        "data_description": {
+          "seed_days": "Used only by a fresh start (the Reset learning action)."
+        }
+      },
+      "appliances": {
+        "title": "Single-appliance circuits",
+        "description": "Pick the circuits that feed only one appliance.",
+        "data": {
+          "washer": "Washer",
+          "dryer": "Dryer",
+          "dishwasher": "Dishwasher",
+          "range": "Range or oven",
+          "ev_charger": "EV charger",
+          "water_heater": "Water heater"
+        }
+      }
+    },
+    "error": {
+      "no_circuits": "Pick at least one circuit."
+    }
+  },
+  "issues": {
+    "new_appliance": {
+      "title": "New appliance found: {power} W on {channels}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Name this appliance",
+            "description": "Loadprint keeps seeing a load of about {power} W on {channels}{spike}. It runs for about {duration}, {period}, and has been seen {cycles} times.\n\nGive it a name to get an on/off sensor, a power sensor and an energy sensor for it, or choose to ignore it.",
+            "data": {
+              "action": "What to do",
+              "name": "Name"
+            }
+          }
+        },
+        "error": {
+          "name_required": "Enter a name, or choose to ignore it."
+        },
+        "abort": {
+          "candidate_gone": "This appliance is no longer waiting to be named."
+        }
+      }
+    },
+    "plug_mismatch": {
+      "title": "Plug draws more than its circuit: {circuit}",
+      "description": "{plugs} usually reports more power than the circuit {circuit} it is set to be inside, so it can't be on that circuit. Loadprint now learns from the whole circuit instead of subtracting the plug. Check which circuit the plug is really on and update the Energy dashboard (then reconfigure Loadprint)."
+    }
+  },
+  "selector": {
+    "candidate_action": {
+      "options": {
+        "name": "Name it",
+        "ignore": "Ignore it"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "running": { "name": "Running" },
+      "appliance_on": { "name": "Power" }
+    },
+    "event": {
+      "run": {
+        "name": "Run",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "started": "Started",
+              "finished": "Finished"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": { "seeding": "Learning from history", "learning": "Learning" }
+      },
+      "unmonitored_power": { "name": "Unmonitored power" },
+      "run_status": {
+        "name": "Status",
+        "state": { "idle": "Idle", "running": "Running", "finished": "Finished" }
+      },
+      "appliance_power": { "name": "Power" },
+      "appliance_energy": { "name": "Energy" }
+    }
+  },
+  "services": {
+    "reset_learning": {
+      "name": "Reset learning",
+      "description": "Forget everything Loadprint has learned, including named appliances, and start again.",
+      "fields": {
+        "reseed": {
+          "name": "Learn from history",
+          "description": "Learn from recorder history again before going live."
+        }
+      }
+    }
+  }
+}

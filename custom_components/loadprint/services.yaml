@@ -1,0 +1,6 @@
+reset_learning:
+  fields:
+    reseed:
+      default: true
+      selector:
+        boolean:

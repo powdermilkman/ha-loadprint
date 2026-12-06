@@ -1,0 +1,15 @@
+{
+  "domain": "loadprint",
+  "name": "Loadprint",
+  "after_dependencies": ["energy"],
+  "codeowners": ["@powdermilkman"],
+  "config_flow": true,
+  "dependencies": ["recorder"],
+  "documentation": "https://github.com/powdermilkman/ha-loadprint",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/powdermilkman/ha-loadprint/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

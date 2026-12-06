@@ -133,6 +133,7 @@ class RunDetector:
                 and now - self.finished_at >= prof.finished_hold_s
             ):
                 self.state = RunState.IDLE
+                events.append(RunEvent(self.channel, "idle", now, self.finished_at))
             return
         if self._below_since is not None and now - self._below_since >= prof.finish_delay_s:
             assert self.run_start is not None
